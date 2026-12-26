@@ -845,6 +845,9 @@ html .k-oben h2{font-weight:400;letter-spacing:-.02em;font-variation-settings:no
 html .ab-karte.kopf::before{display:none}
 /* Hier ist der Kopf eingebettet ganz weg, deshalb etwas Luft über den Kennzahlen */
 html.eingebettet .head{padding-top:18px}
+/* Nach dem Antippen in der Liste: Name nicht unter dem festen Kopf */
+html #detail{scroll-margin-top:calc(76px + env(safe-area-inset-top))}
+html[data-theme="light"] .badge.konto:not(.warn),html[data-theme="light"] .o-rate{color:var(--k-gold-text)}
 /* ═══ Ende Werkbank-Leitstand ═══ */
 </style>
 <!-- Himmel im Kopfband, eine Quelle für Kontor und alle Werkzeuge -->
@@ -2059,6 +2062,11 @@ function chip(state, label){
 }
 function chipIdle(){ chip(ready ? 'file' : 'local', handle ? handle.name : 'lokal'); }
 
+/* Nur eigene Sicherungen annehmen: eine fremde Datei gälte sonst als leerer Bestand */
+function eigeneDatei(raw, name){
+  if (raw && typeof raw === 'object' && Array.isArray(raw.auftraggeber) && Array.isArray(raw.auftraege) && !raw.inhalte && !raw.termine && !raw.rechnungen) return raw;
+  throw new Error('„' + name + '“ ist keine Sicherung aus dem Auftragsbuch. Es wurde nichts geändert.');
+}
 async function readHandle(h){
   const f = await h.getFile();
   const txt = await f.text();
@@ -2114,8 +2122,11 @@ async function fsOpen(){
   if (!FSA) { toast('Dieser Browser kann keine Datei verknüpfen – bitte Import verwenden.'); return; }
   try {
     const [h] = await showOpenFilePicker({ multiple:false, types:[{ description:'Auftragsbuch (JSON)', accept:{ 'application/json':['.json'] } }] });
+    const d = normalize(eigeneDatei(await readHandle(h), h.name));
+    if (data.auftraggeber.length && JSON.stringify(d.auftraggeber) + JSON.stringify(d.auftraege) !== JSON.stringify(data.auftraggeber) + JSON.stringify(data.auftraege)
+      && !confirm('Die Datei „' + h.name + '“ (' + d.auftraggeber.length + ' Auftraggeber) ersetzt den aktuellen Bestand (' + data.auftraggeber.length + ' Auftraggeber). Fortfahren?')) return;
     if (await attach(h)) { render(); toast('Verbunden mit ' + h.name); $('#dlgFile').close(); }
-  } catch (e) { if (e.name !== 'AbortError') toast('Datei konnte nicht geöffnet werden.'); }
+  } catch (e) { if (e.name !== 'AbortError') toast(/^„/.test(e.message) ? e.message : 'Datei konnte nicht geöffnet werden.'); }
 }
 async function fsNew(){
   if (!FSA) { toast('Dieser Browser kann keine Datei anlegen – bitte Export verwenden.'); return; }
@@ -2255,13 +2266,14 @@ function csvLesen(text){
   if (feld || row.length) { row.push(feld); rows.push(row); }
   return rows;
 }
-/* Excel liest SheetJS – nachgeladen erst, wenn wirklich eine .xlsx kommt. */
+/* Excel liest SheetJS – nachgeladen erst, wenn wirklich eine .xlsx kommt.
+   Die Bibliothek liegt im Kontor, damit kein fremder Server nötig ist. */
 let xlsxLaden = null;
 function xlsxBib(){
   if (window.XLSX) return Promise.resolve(window.XLSX);
   if (!xlsxLaden) xlsxLaden = new Promise((res, rej) => {
     const s = document.createElement('script');
-    s.src = 'https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js';
+    s.src = '../Kontor/vendor/xlsx.full.min.js';
     s.onload = () => window.XLSX ? res(window.XLSX) : rej(new Error('Excel-Leser fehlt'));
     s.onerror = () => { xlsxLaden = null; rej(new Error('Excel-Leser konnte nicht geladen werden – ist das Gerät online?')); };
     document.head.appendChild(s);
@@ -2465,10 +2477,10 @@ $('#fileInput').addEventListener('change', async e => {
     return;
   }
   try {
-    const d = normalize(JSON.parse(await f.text()));
+    const d = normalize(eigeneDatei(JSON.parse(await f.text()), f.name));
     if (!confirm('Import ersetzt den aktuellen Bestand (' + data.auftraggeber.length + ' Auftraggeber) durch ' + d.auftraggeber.length + ' Auftraggeber. Fortfahren?')) return;
     data = d; center = 0; save({ immediate:true }); render(); toast('Importiert: ' + d.auftraggeber.length + ' Auftraggeber');
-  } catch (err) { toast('Datei konnte nicht gelesen werden.'); }
+  } catch (err) { toast(/^„/.test(err.message) ? err.message : 'Datei konnte nicht gelesen werden.'); }
   finally { e.target.value = ''; }
 });
 $('#fileChip').addEventListener('click', async () => {
@@ -3073,10 +3085,15 @@ $('#formClient').addEventListener('submit', e => {
   else { const c = { id: uid(), ...payload, monatsgrenze: [] }; grenzeSetzen(c, gWert, gAb); data.auftraggeber.push(c); selectedId = c.id; letter = null; query = ''; $('#q').value = ''; filter = 'alle'; setSeg(); }
   save(); render(); toast(editClientId ? 'Gespeichert' : 'Auftraggeber angelegt');
 });
+/* Gebuchte Zeit bleibt in der Stempeluhr, verliert aber Zuordnung und Satz */
+function zeitVon(z){
+  return z && z.n ? '\n\nIn der Stempeluhr ' + (z.n === 1 ? 'steht 1 Buchung' : 'stehen ' + z.n + ' Buchungen') + ' (' + dec.format(z.sec / 3600) + ' h) dazu. Sie bleiben dort stehen, können aber einen anderen Stundensatz bekommen.\n\n' : '';
+}
 $('#delClient').addEventListener('click', () => {
   const c = clientOf(editClientId); if (!c) return;
   const n = ordersOf(c.id).length;
-  if (!confirm('„' + c.name + '“ löschen' + (n ? ' – samt ' + n + ' Auftrag/Aufträgen' : '') + '? Das lässt sich nicht rückgängig machen.')) return;
+  const g = zeitVon(zeiten && zeiten.jeAuftraggeber && zeiten.jeAuftraggeber[c.id]);
+  if (!confirm('„' + c.name + '“ löschen' + (n ? ' – samt ' + (n === 1 ? '1 Auftrag' : n + ' Aufträgen') : '') + '?' + (g || ' ') + 'Das lässt sich nicht rückgängig machen.')) return;
   data.auftraege = data.auftraege.filter(o => o.auftraggeberId !== c.id);
   data.auftraggeber = data.auftraggeber.filter(x => x.id !== c.id);
   selectedId = null; center = Math.max(0, center - 1);
@@ -3156,7 +3173,7 @@ $('#formOrder').addEventListener('submit', e => {
 });
 $('#delOrder').addEventListener('click', () => {
   const o = data.auftraege.find(x => x.id === editOrderId); if (!o) return;
-  if (!confirm('Auftrag „' + o.name + '“ löschen?')) return;
+  if (!confirm('Auftrag „' + o.name + '“ löschen?' + zeitVon(zeiten && zeiten.jeAuftrag && zeiten.jeAuftrag[o.id]).trimEnd())) return;
   data.auftraege = data.auftraege.filter(x => x.id !== editOrderId);
   $('#dlgOrder').close(); save(); render(); toast('Auftrag gelöscht');
 });
@@ -3188,6 +3205,10 @@ WB.horchen('theme', n => { if (n.theme === 'light' || n.theme === 'dark') themeS
 $('meta[name="theme-color"]').content = root.getAttribute('data-theme') === 'light' ? '#EEF1F6' : '#06090E';
 $('#yr').textContent = new Date().getFullYear();
 addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+/* Wegwischen am Handy: nicht auf den Zeitgeber warten */
+const sofort = () => { if (dirty) { clearTimeout(saveT); save({ immediate:true }); } };
+addEventListener('pagehide', sofort);
+document.addEventListener('visibilitychange', () => { if (document.hidden) sofort(); });
 
 /* Seit 21.11.2026: #k=<id> öffnet diesen Auftraggeber (Sprung aus dem Auftragsstatus). */
 function hashWahl(){
