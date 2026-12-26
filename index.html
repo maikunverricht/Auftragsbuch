@@ -3093,7 +3093,7 @@ $('#delClient').addEventListener('click', () => {
   const c = clientOf(editClientId); if (!c) return;
   const n = ordersOf(c.id).length;
   const g = zeitVon(zeiten && zeiten.jeAuftraggeber && zeiten.jeAuftraggeber[c.id]);
-  if (!confirm('„' + c.name + '“ löschen' + (n ? ' – samt ' + (n === 1 ? '1 Auftrag' : n + ' Aufträgen') : '') + '?' + g + ' Das lässt sich nicht rückgängig machen.')) return;
+  if (!confirm('„' + c.name + '“ löschen' + (n ? ' – samt ' + (n === 1 ? '1 Auftrag' : n + ' Aufträgen') : '') + '?' + (g || ' ') + 'Das lässt sich nicht rückgängig machen.')) return;
   data.auftraege = data.auftraege.filter(o => o.auftraggeberId !== c.id);
   data.auftraggeber = data.auftraggeber.filter(x => x.id !== c.id);
   selectedId = null; center = Math.max(0, center - 1);
